@@ -31,7 +31,7 @@ class OnChainRecord(BaseModel):
 
 class DecisionResult(BaseModel):
     verdict: Verdict
-    confidence_score: float = Field(ge=0.0, le=1.0)
+    confidence_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     reason: str
     c2pa_status: C2PAStatus
     on_chain_match: bool
@@ -68,7 +68,6 @@ def decide(
     if c2pa_status == C2PAStatus.TAMPERED:
         return DecisionResult(
             verdict=Verdict.TAMPERED,
-            confidence_score=1.0,
             reason="C2PA manifest signature or embedded payload hash digest mismatch.",
             c2pa_status=c2pa_status,
             on_chain_match=False,
@@ -85,7 +84,6 @@ def decide(
         if registered:
             return DecisionResult(
                 verdict=Verdict.VERIFIED_AUTHENTIC,
-                confidence_score=1.0,
                 reason="Cryptographic C2PA manifest and Falcon key fingerprint verified against the on-chain registry.",
                 c2pa_status=c2pa_status,
                 on_chain_match=True,
@@ -93,7 +91,6 @@ def decide(
             )
         return DecisionResult(
             verdict=Verdict.SIGNED_UNVERIFIED_SIGNER,
-            confidence_score=0.75,
             reason="Valid C2PA signature detected, but signer key or manifest is not registered on AegisRegistry.",
             c2pa_status=c2pa_status,
             on_chain_match=False,
@@ -104,7 +101,6 @@ def decide(
         if phash_distance is not None and phash_distance <= phash_threshold:
             return DecisionResult(
                 verdict=Verdict.PROVENANCE_STRIPPED,
-                confidence_score=0.90,
                 reason=(
                     f"Perceptual fingerprint matches a registered original "
                     f"(Hamming distance {phash_distance} <= {phash_threshold}), but the C2PA manifest was removed."
@@ -116,7 +112,6 @@ def decide(
         if ai_error or ai_score is None or not 0.0 <= ai_score <= 1.0:
             return DecisionResult(
                 verdict=Verdict.INCONCLUSIVE,
-                confidence_score=0.0,
                 reason="No usable provenance evidence was found, and AI analysis failed or was skipped.",
                 c2pa_status=c2pa_status,
                 on_chain_match=False,
@@ -124,7 +119,6 @@ def decide(
         if ai_verdict == "UNCERTAIN":
             return DecisionResult(
                 verdict=Verdict.INCONCLUSIVE,
-                confidence_score=0.0,
                 reason=detector_reason or "The AI detector score is within its uncertain decision band.",
                 c2pa_status=c2pa_status,
                 on_chain_match=False,
@@ -135,7 +129,7 @@ def decide(
         if ai_verdict == "LIKELY_FAKE":
             return DecisionResult(
                 verdict=Verdict.LIKELY_FAKE,
-                confidence_score=round(ai_score, 4),
+                confidence_score=ai_score,
                 reason=detector_reason or "The AI detector flagged manipulation evidence.",
                 c2pa_status=c2pa_status,
                 on_chain_match=False,
@@ -146,7 +140,7 @@ def decide(
         if ai_verdict == "LIKELY_REAL":
             return DecisionResult(
                 verdict=Verdict.LIKELY_REAL,
-                confidence_score=round(1.0 - ai_score, 4),
+                confidence_score=ai_score,
                 reason=detector_reason or "The AI detector found no manipulation evidence.",
                 c2pa_status=c2pa_status,
                 on_chain_match=False,
@@ -157,7 +151,7 @@ def decide(
         if 0.35 <= ai_score <= 0.65:
             return DecisionResult(
                 verdict=Verdict.INCONCLUSIVE,
-                confidence_score=round(1.0 - abs(ai_score - 0.5) * 2, 4),
+                confidence_score=ai_score,
                 reason=f"SigLIP-2 manipulation probability ({ai_score:.2f}) is in the ambiguous zone [0.35, 0.65].",
                 c2pa_status=c2pa_status,
                 on_chain_match=False,
@@ -168,7 +162,7 @@ def decide(
         if ai_score > 0.65:
             return DecisionResult(
                 verdict=Verdict.LIKELY_FAKE,
-                confidence_score=round(ai_score, 4),
+                confidence_score=ai_score,
                 reason=f"AI model flagged visual manipulation anomalies (SigLIP-2 score: {ai_score:.2f}).",
                 c2pa_status=c2pa_status,
                 on_chain_match=False,
@@ -178,7 +172,7 @@ def decide(
             )
         return DecisionResult(
             verdict=Verdict.LIKELY_REAL,
-            confidence_score=round(1.0 - ai_score, 4),
+            confidence_score=ai_score,
             reason=f"No manipulation detected by AI model (SigLIP-2 score: {ai_score:.2f}).",
             c2pa_status=c2pa_status,
             on_chain_match=False,
@@ -189,7 +183,6 @@ def decide(
 
     return DecisionResult(
         verdict=Verdict.INCONCLUSIVE,
-        confidence_score=0.0,
         reason="Unhandled verification state.",
         c2pa_status=C2PAStatus.ABSENT,
         on_chain_match=False,

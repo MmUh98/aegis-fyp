@@ -18,6 +18,8 @@ faceforensics_data/
 *.onnx
 backend/sample_data/
 backend/reports/
+registered_media/
+secure_temp_uploads/
 
 # Hardhat / Smart Contracts
 artifacts/

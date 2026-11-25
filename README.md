@@ -102,9 +102,13 @@ Set `AEGIS_REGISTRY_V2_ADDRESS` and `AMOY_RPC_URL` for read-only registry lookup
 The API exposes:
 
 - `POST /api/v1/verify` for image and video verification
+- `POST /api/v1/explain` for Grad-CAM explanations of the visual detector
+- `POST /api/v1/report` for a server-generated PDF analysis report
 - `POST /api/v1/register` for JPEG signing and Polygon Amoy anchoring
 
 Verification accepts images up to 15 MB and `.mp4`, `.mov`, and `.webm` videos up to 50 MB and 120 seconds. Video analysis samples visual frames and analyzes extracted speech when an audio track is present. Temporary media and analysis files are cleaned up after processing.
+
+The explanation endpoint returns Grad-CAM visualizations for the analyzed image or up to three high-scoring video frames. The report endpoint re-analyzes the uploaded file and returns a PDF containing the server-computed result, available evidence, detector details, methodology, and limitations; the PDF is unsigned and informational. These endpoints use the same upload limits and clean up temporary files after processing. See [the explainability and report notes](docs/explainability-and-reports.md) for interpretation guidance and API details.
 
 The AI dependencies are separate because PyTorch is large:
 

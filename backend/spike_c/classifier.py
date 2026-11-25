@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Dict
 
@@ -7,7 +8,10 @@ import torch
 import torch.nn as nn
 from transformers import AutoModel
 
-from spike_c.models.siglip2_base.aegis_common import build_head, forward_backbone
+from spike_c.models.siglip2_base.aegis_common import (
+    build_head,
+    forward_backbone,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,3 +73,24 @@ class AegisBaseDetector(nn.Module):
     def forward(self, **inputs) -> torch.Tensor:
         pooled = forward_backbone(self.backbone, inputs)
         return self.classifier(pooled.float()).squeeze(-1)
+
+    def forward_with_hidden(self, **inputs) -> tuple[torch.Tensor, torch.Tensor]:
+        pixel_values = inputs["pixel_values"]
+        embedding_parameters = inspect.signature(self.backbone.embeddings.forward).parameters
+        embedding_inputs = {
+            key: value
+            for key, value in inputs.items()
+            if key != "pixel_values" and key in embedding_parameters
+        }
+        embeddings = self.backbone.embeddings(pixel_values, **embedding_inputs)
+        encoder_parameters = inspect.signature(self.backbone.encoder.forward).parameters
+        encoder_inputs = {
+            key: value
+            for key, value in inputs.items()
+            if key != "pixel_values" and key in encoder_parameters
+        }
+        hidden = self.backbone.encoder(embeddings, **encoder_inputs).last_hidden_state
+        normalized = self.backbone.post_layernorm(hidden)
+        head = getattr(self.backbone, "head", None)
+        pooled = head(normalized) if head is not None else normalized.mean(dim=1)
+        return self.classifier(pooled.float()).squeeze(-1), hidden

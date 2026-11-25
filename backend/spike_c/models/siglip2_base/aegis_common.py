@@ -200,7 +200,7 @@ def to_device(batch, device):
     return {k: v.to(device, non_blocking=True) for k, v in batch.items()}
 
 
-def forward_backbone(backbone, batch):
+def _backbone_output(backbone, batch):
     """Pooled image feature (B, hidden). Adapts to the checkpoint family:
     fixed-resolution SigLIP-2 checkpoints use the plain SigLIP vision tower (pixel_values only), NaFlex
     checkpoints also need pixel_attention_mask + spatial_shapes (the mask argument is called
@@ -215,7 +215,10 @@ def forward_backbone(backbone, batch):
             if key in params:
                 kw[key] = mask
                 break
-    out = backbone(**kw)
+    return backbone(**kw), mask
+
+
+def _pool_backbone_output(out, mask):
     pooled = getattr(out, "pooler_output", None)
     if pooled is None:  # model built without the attention-pooling head
         h = out.last_hidden_state
@@ -225,6 +228,11 @@ def forward_backbone(backbone, batch):
         else:
             pooled = h.mean(1)
     return pooled
+
+
+def forward_backbone(backbone, batch):
+    out, mask = _backbone_output(backbone, batch)
+    return _pool_backbone_output(out, mask)
 
 
 def build_head(kind, hidden, p_drop=0.3):

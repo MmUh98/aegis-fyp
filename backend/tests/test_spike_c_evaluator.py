@@ -109,6 +109,27 @@ def test_registry_precedence_skips_ai(monkeypatch):
     assert called is False
 
 
+def test_ai_confidence_score_matches_detector_score(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "compute_phash", lambda _path: None)
+    monkeypatch.setattr(main, "verify_c2pa_file", lambda _path: {"status": C2PAStatus.ABSENT})
+    monkeypatch.setattr(main, "lookup_on_chain_by_manifest", lambda _hash: None)
+    monkeypatch.setattr(main, "lookup_on_chain_by_phash", lambda _hash: None)
+    monkeypatch.setattr(main, "evaluate_multimodal_deepfake", lambda _path: {
+        "verdict": "LIKELY_FAKE",
+        "reason": "test",
+        "ai_score": 0.72,
+        "visual": {"status": "ran", "score": 0.72},
+        "audio": {"status": "not_applicable"},
+    })
+
+    result = main.verify_media(_upload())
+
+    assert result.ai_score == 0.72
+    assert result.confidence_score == result.ai_score
+
+
 def test_missing_weights_raises(tmp_path, monkeypatch):
     original = (evaluator.MODEL_DIR, evaluator.VISION_WEIGHTS, evaluator.HEAD_WEIGHTS, evaluator.META_PATH)
     monkeypatch.setattr(evaluator, "_model", None)
