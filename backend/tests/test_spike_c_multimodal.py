@@ -33,6 +33,27 @@ def test_fusion_matrix(visual, audio, expected):
     assert evaluator.fuse_modalities(visual, audio)["verdict"] == expected
 
 
+def test_visual_verdict_uses_distinct_frame_and_video_thresholds():
+    frame_threshold = 0.9544779658317566
+    video_threshold = 0.6675986349582672
+    assert evaluator._verdict(0.99, frame_threshold) == "LIKELY_FAKE"
+    assert evaluator._verdict(0.60, frame_threshold) == "UNCERTAIN"
+    assert evaluator._verdict(0.30, frame_threshold) == "LIKELY_REAL"
+    assert evaluator._verdict(0.70, video_threshold) == "LIKELY_FAKE"
+
+
+def test_video_visual_result_marks_threshold_validation_mismatch(monkeypatch):
+    monkeypatch.setattr(evaluator, "_model", object())
+    monkeypatch.setattr(evaluator, "_score_pil", lambda _image: 0.70)
+    monkeypatch.setattr(evaluator, "_threshold_video", 0.6675986349582672)
+
+    result = evaluator.evaluate_video_frames([IMAGE])
+
+    assert result["verdict"] == "LIKELY_FAKE"
+    assert result["threshold_used"] == 0.6675986349582672
+    assert result["threshold_validation_matches_runtime"] is False
+
+
 @pytest.mark.parametrize(
     ("samples", "expected"),
     [
@@ -66,6 +87,13 @@ def test_diagnosis_table(visual, audio, expected, assessed):
     visual_modality = {"status": "ran", "verdict": visual}
     audio_modality = {"status": "ran", "verdict": audio} if audio in {"LIKELY_REAL", "LIKELY_FAKE", "UNCERTAIN"} else {"status": audio, "verdict": None}
     assert evaluator.diagnose(visual_modality, audio_modality) == {"diagnosis": expected, "audio_assessed": assessed}
+
+
+def test_fake_visual_with_real_audio_is_ai_visual():
+    assert evaluator.diagnose(
+        {"status": "ran", "verdict": "LIKELY_FAKE"},
+        {"status": "ran", "verdict": "LIKELY_REAL"},
+    ) == {"diagnosis": "AI Visual", "audio_assessed": True}
 
 
 def _make_video(path: Path, with_audio: bool) -> None:

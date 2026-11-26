@@ -12,6 +12,7 @@ from PIL import Image, ImageOps
 from transformers import AutoImageProcessor
 
 from spike_c import audio_evaluator
+from spike_c.analysis_slots import analysis_slot
 from spike_c.classifier import AegisBaseDetector
 from spike_c.device import DEVICE
 from spike_c.media_utils import MediaError, extract_audio, extract_frames, probe_media
@@ -27,23 +28,21 @@ MODEL_ID = "google/siglip2-base-patch16-224"
 MAX_FILE_BYTES = 15 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 50_000_000
 DEFAULT_THRESHOLD = 0.50
-DEFAULT_UNCERTAIN_MARGIN = 0.10
 
 _lock = threading.Lock()
 _model: Optional[AegisBaseDetector] = None
 _processor = None
 _face_detector = None
-_threshold = DEFAULT_THRESHOLD
-_margin = DEFAULT_UNCERTAIN_MARGIN
+_threshold_frame = DEFAULT_THRESHOLD
+_threshold_video = DEFAULT_THRESHOLD
 _preprocessing = {"face_margin": 0.3, "crop_size": 224, "jpeg_quality": 95}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm"}
 FRAME_TOP_K = 3
-_analysis_slots = threading.BoundedSemaphore(2)
 
 
 def load_detector() -> None:
-    global _model, _processor, _face_detector, _threshold, _margin, _preprocessing
+    global _model, _processor, _face_detector, _threshold_frame, _threshold_video, _preprocessing
     with _lock:
         if _model is not None:
             return
@@ -57,9 +56,17 @@ def load_detector() -> None:
         if meta.get("contract_version") != 1:
             raise RuntimeError(f"Unsupported detector contract version: {meta.get('contract_version')}")
 
-        _threshold = float(meta.get("thresholds", {}).get("frame", DEFAULT_THRESHOLD))
-        _margin = float(meta.get("uncertain_margin", DEFAULT_UNCERTAIN_MARGIN))
+        thresholds = meta.get("thresholds", {})
+        _threshold_frame = float(thresholds["frame"])
+        _threshold_video = float(thresholds["video"])
+        for label, threshold in (("frame", _threshold_frame), ("video", _threshold_video)):
+            if not 0.5 < threshold < 1.0:
+                raise ValueError(f"Invalid {label} threshold: expected 0.5 < threshold < 1, got {threshold}")
         _preprocessing = meta.get("preprocessing", _preprocessing)
+        logger.warning(
+            "Video threshold validation does not match runtime aggregation: metadata was validated "
+            "for median aggregation over 16 frames; runtime uses top-3 mean over 8 frames."
+        )
         logger.info("Loading fine-tuned SigLIP-2 detector on %s", DEVICE)
         processor = AutoImageProcessor.from_pretrained(MODEL_ID)
         model = AegisBaseDetector(model_id=MODEL_ID)
@@ -85,44 +92,62 @@ def _load_image(image_path: str) -> Image.Image:
         return image.convert("RGB")
 
 
-def _verdict(probability: float) -> str:
-    if probability >= _threshold + _margin:
+def _verdict(probability: float, threshold: float) -> str:
+    if probability > threshold:
         return "LIKELY_FAKE"
-    if probability <= _threshold - _margin:
+    if probability < 0.50:
         return "LIKELY_REAL"
     return "UNCERTAIN"
 
 
-def _score_pil(image: Image.Image) -> float:
+def prepare_inputs(image: Image.Image) -> tuple[dict, Image.Image, str]:
     if _model is None:
         load_detector()
+    processor = _processor
+    face_detector = _face_detector
+    if processor is None:
+        raise RuntimeError("Visual image processor is unavailable.")
     rgb = load_rgb(image)
-    crop, _ = prepare_crop(
+    crop, face_found = prepare_crop(
         rgb,
-        _face_detector,
+        face_detector,
         float(_preprocessing.get("face_margin", 0.3)),
         int(_preprocessing.get("crop_size", 224)),
     )
-    prepared = decode_jpeg(encode_jpeg(crop, int(_preprocessing.get("jpeg_quality", 95))))
-    inputs = _processor(images=prepared, return_tensors="pt")
+    crop_pil = decode_jpeg(encode_jpeg(crop, int(_preprocessing.get("jpeg_quality", 95))))
+    inputs = processor(images=crop_pil, return_tensors="pt")
     inputs = {key: value.to(DEVICE) for key, value in inputs.items() if hasattr(value, "to")}
+    return inputs, crop_pil, "face" if face_found else "center"
+
+
+def score_inputs(inputs: dict) -> float:
+    model = _model
+    if model is None:
+        load_detector()
+        model = _model
+    if model is None:
+        raise RuntimeError("Visual detector is unavailable.")
     with torch.inference_mode():
-        return torch.sigmoid(_model(**inputs)).item()
+        return torch.sigmoid(model(**inputs)).item()
+
+
+def _score_pil(image: Image.Image) -> float:
+    inputs, _, _ = prepare_inputs(image)
+    return score_inputs(inputs)
 
 
 def evaluate_ai_deepfake(image_path: str) -> dict:
     try:
         image = _load_image(image_path)
         probability = _score_pil(image)
-        verdict = _verdict(probability)
+        verdict = _verdict(probability, _threshold_frame)
         return {
             "ai_score": round(probability, 4),
             "verdict": verdict,
-            "threshold_used": _threshold,
-            "uncertain_margin": _margin,
+            "threshold_used": _threshold_frame,
             "reason": (
                 f"Fine-tuned SigLIP-2 detector score {probability:.4f}; "
-                f"threshold {_threshold:.4f}. This is evidence, not proof."
+                f"threshold {_threshold_frame:.4f}. This is evidence, not proof."
             ),
         }
     except Exception as error:
@@ -148,9 +173,9 @@ def evaluate_video_frames(frame_paths) -> dict:
     return {
         "status": "ran",
         "score": round(aggregate, 4),
-        "verdict": _verdict(aggregate),
-        "threshold_used": _threshold,
-        "uncertain_margin": _margin,
+        "verdict": _verdict(aggregate, _threshold_video),
+        "threshold_used": _threshold_video,
+        "threshold_validation_matches_runtime": False,
         "frames_analyzed": len(scores),
         "frame_scores": [round(score, 4) for score in scores],
     }
@@ -234,7 +259,6 @@ def _modality_from_image_result(result: dict) -> dict:
         "score": result["ai_score"],
         "verdict": result["verdict"],
         "threshold_used": result.get("threshold_used"),
-        "uncertain_margin": result.get("uncertain_margin"),
     }
 
 
@@ -278,7 +302,7 @@ def evaluate_multimodal_deepfake(media_path: str) -> dict:
             visual = _modality_from_image_result(evaluate_ai_deepfake(media_path))
             return _response("image", visual, {"status": "not_applicable", "verdict": None, "score": None})
         if extension in VIDEO_EXTS:
-            with _analysis_slots, tempfile.TemporaryDirectory(prefix="aegis_") as workdir:
+            with analysis_slot(timeout=None), tempfile.TemporaryDirectory(prefix="aegis_") as workdir:
                 info = probe_media(media_path)
                 frames = extract_frames(media_path, workdir, info.duration)
                 visual = evaluate_video_frames(frames)

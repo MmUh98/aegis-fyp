@@ -13,6 +13,7 @@
   .font-display { font-family: 'Space Grotesk', sans-serif; }
   .panel { @apply rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl shadow-slate-950/30; }
   .button-primary { @apply rounded-xl bg-cyan-400 px-4 py-3 font-semibold text-slate-950 shadow-lg shadow-cyan-500/10 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50; }
+  .button-secondary { @apply rounded-xl border border-slate-700 bg-slate-800 px-4 py-3 font-semibold text-slate-100 transition hover:border-cyan-300/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50; }
   .eyebrow { @apply font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-cyan-300; }
   .status-good, .status-bad, .status-muted, .status-warn { @apply flex items-center gap-1 text-sm font-semibold; }
   .status-good { @apply text-emerald-300; }

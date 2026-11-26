@@ -21,7 +21,7 @@ export function getErrorMessage(err, fallback = 'Something went wrong.') {
 
 export function normalizeVerifyResponse(data) {
   const num = (value) => (typeof value === 'number' ? value : null)
-  const normalizeModality = (raw, fallbackScore = null, fallbackThreshold = null) => {
+  const normalizeModality = (raw, fallbackScore = null, fallbackThreshold = null, includeMargin = false) => {
     const score = num(raw?.score ?? fallbackScore)
     return {
       status: raw?.status ?? (score !== null ? 'ran' : 'error'),
@@ -33,7 +33,10 @@ export function normalizeVerifyResponse(data) {
       windows: Array.isArray(raw?.windows) ? raw.windows.filter((window) => typeof window?.start === 'number' && typeof window?.end === 'number' && typeof window?.score === 'number') : [],
       modelLabel: raw?.model_label ?? null,
       calibration: raw?.calibration_status ?? null,
-      uncertainMargin: num(raw?.uncertain_margin),
+      uncertainMargin: includeMargin ? num(raw?.uncertain_margin) : null,
+      thresholdValidationMatchesRuntime: typeof raw?.threshold_validation_matches_runtime === 'boolean'
+        ? raw.threshold_validation_matches_runtime
+        : null,
     }
   }
 
@@ -41,7 +44,7 @@ export function normalizeVerifyResponse(data) {
   const onChainMatch = Boolean(data.on_chain_match)
   const resolvedEarlier = c2pa !== 'ABSENT' || onChainMatch
   const visual = normalizeModality(data.visual, data.ai_score, data.threshold_used)
-  const audio = normalizeModality(data.audio ?? { status: 'not_applicable' })
+  const audio = normalizeModality(data.audio ?? { status: 'not_applicable' }, null, null, true)
   const detectorsPresent = Boolean(data.visual || data.audio) || visual.score !== null
 
   let layer3 = 'error'
@@ -66,6 +69,44 @@ export function normalizeVerifyResponse(data) {
   }
 }
 
+export function normalizeExplainResponse(data) {
+  const isNumber = (value) => typeof value === 'number' && Number.isFinite(value)
+  const isBase64 = (value) => typeof value === 'string' && /^[A-Za-z0-9+/=]+$/.test(value)
+  const grid = data?.grid
+  const items = Array.isArray(data?.items) ? data.items.flatMap((item) => {
+    if (
+      !isNumber(item?.score) || item.score < 0 || item.score > 1 ||
+      !isNumber(item?.raw_peak) || item.raw_peak < 0 ||
+      !['face', 'center'].includes(item?.crop_kind) ||
+      typeof item?.no_positive_evidence !== 'boolean' ||
+      !isBase64(item?.crop_jpeg_b64) ||
+      !isBase64(item?.heatmap_png_b64) ||
+      !isBase64(item?.overlay_jpeg_b64)
+    ) return []
+
+    return [{
+      frameIndex: Number.isInteger(item.frame_index) ? item.frame_index : null,
+      timestamp: isNumber(item.timestamp) && item.timestamp >= 0 ? item.timestamp : null,
+      score: item.score,
+      cropKind: item.crop_kind,
+      rawPeak: item.raw_peak,
+      noPositiveEvidence: item.no_positive_evidence,
+      cropUrl: `data:image/jpeg;base64,${item.crop_jpeg_b64}`,
+      heatmapUrl: `data:image/png;base64,${item.heatmap_png_b64}`,
+      overlayUrl: `data:image/jpeg;base64,${item.overlay_jpeg_b64}`,
+    }]
+  }) : []
+
+  return {
+    method: typeof data?.method === 'string' ? data.method : 'Grad-CAM (ViT token-grid variant, last encoder layer)',
+    target: typeof data?.target === 'string' ? data.target : 'synthetic-score logit',
+    grid: Number.isInteger(grid) && grid > 0 ? grid : null,
+    modelLabel: typeof data?.model_label === 'string' ? data.model_label : null,
+    caveat: typeof data?.caveat === 'string' ? data.caveat : '',
+    items,
+  }
+}
+
 export function normalizeRegisterResponse(data) {
   return {
     blockNumber: data.block_number ?? null,
@@ -87,6 +128,50 @@ export async function verifyMedia(file, { onProgress, signal } = {}) {
     },
   })
   return normalizeVerifyResponse(response.data)
+}
+
+export async function explainMedia(file, { signal } = {}) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await client.post('/api/v1/explain', formData, {
+    timeout: 180000,
+    signal,
+  })
+  return normalizeExplainResponse(response.data)
+}
+
+export async function downloadReport(file, { signal } = {}) {
+  const formData = new FormData()
+  formData.append('file', file)
+  try {
+    const response = await client.post('/api/v1/report', formData, {
+      responseType: 'blob',
+      timeout: 240000,
+      signal,
+    })
+    const match = /filename="?([A-Za-z0-9._-]+)"?/.exec(response.headers['content-disposition'] || '')
+    return { blob: response.data, filename: match ? match[1] : 'aegis-report.pdf' }
+  } catch (error) {
+    if (typeof Blob !== 'undefined' && error.response?.data instanceof Blob) {
+      try {
+        error.response.data = JSON.parse(await error.response.data.text())
+      } catch {
+        // Keep the original response when the server body is not JSON.
+      }
+    }
+    throw error
+  }
+}
+
+export function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export async function registerMedia(file) {
