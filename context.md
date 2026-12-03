@@ -237,6 +237,8 @@ The pipeline:
 7. Wait for the transaction receipt.
 8. Return the key hash, manifest hash, pHash, transaction hash, block number, and PolygonScan URL.
 
+On success, the response also includes a random artifact ID and download URLs for the signed JPEG and a registration PDF. The backend stores the signed JPEG plus server-generated report metadata in `registered_media/`; the PDF includes the original detector assessment and confirmed Amoy transaction details. These files are local to the backend host; the contract does not store media bytes.
+
 The frontend registration view requires a creator/rights-holder checkbox and does not create a wallet transaction itself.
 
 ## 9. Decision engine

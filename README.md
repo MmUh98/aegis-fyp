@@ -121,10 +121,14 @@ The API exposes:
 - `POST /api/v1/explain` for Grad-CAM explanations of the visual detector
 - `POST /api/v1/report` for a server-generated PDF analysis report
 - `POST /api/v1/register` for JPEG signing and Polygon Amoy anchoring
+- `GET /api/v1/registration/{artifact_id}/media` to download the registered signed JPEG
+- `GET /api/v1/registration/{artifact_id}/report` to download its registration PDF
 
 Verification accepts images up to 15 MB and `.mp4`, `.mov`, and `.webm` videos up to 50 MB and 120 seconds. Video analysis samples visual frames and analyzes extracted speech when an audio track is present. Temporary media and analysis files are cleaned up after processing.
 
 The explanation endpoint returns Grad-CAM visualizations for the analyzed image or up to three high-scoring video frames. The report endpoint re-analyzes the uploaded file and returns a PDF containing the server-computed result, available evidence, detector details, methodology, and limitations; the PDF is unsigned and informational. These endpoints use the same upload limits and clean up temporary files after processing. See [the explainability and report notes](docs/explainability-and-reports.md) for interpretation guidance and API details.
+
+After a successful JPEG registration, the frontend offers downloads for the signed media and a PDF containing the pre-signing detector assessment plus the Polygon Amoy registration transaction and hashes. The signed JPEG and its report metadata are stored under `backend/registered_media/`; the testnet stores only registration metadata/hashes, not the media. These download links are served by this backend instance and are not a durable cloud backup.
 
 The AI dependencies are separate because PyTorch is large:
 

@@ -65,6 +65,20 @@ export default function RegisterView() {
               <div><span className="text-slate-500">MANIFEST HASH</span><p className="mt-1 break-all rounded-lg border border-slate-800 bg-slate-950 p-3">{response.manifestHash}</p></div>
             </div>
             {safeLink && <a href={response.explorerUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-sm text-cyan-300 hover:text-cyan-200"><span>View on PolygonScan</span><ExternalLink className="h-4 w-4" /></a>}
+            <div className="flex flex-col gap-3 border-t border-slate-800 pt-4 sm:flex-row">
+              {response.mediaDownloadUrl && (
+                <a href={response.mediaDownloadUrl} className="button-secondary flex-1 text-center">
+                  Download signed JPEG
+                </a>
+              )}
+              {response.reportDownloadUrl ? (
+                <a href={response.reportDownloadUrl} className="button-secondary flex-1 text-center">
+                  Download registration report (PDF)
+                </a>
+              ) : (
+                <p className="flex-1 text-sm text-amber-200">Registration succeeded, but the report download could not be prepared. Keep the transaction details above.</p>
+              )}
+            </div>
           </div>
         )}
       </div>

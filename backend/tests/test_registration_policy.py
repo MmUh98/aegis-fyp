@@ -1,7 +1,10 @@
 from pathlib import Path
 from types import SimpleNamespace
+import json
+from io import BytesIO
 
 from fastapi.testclient import TestClient
+from pypdf import PdfReader
 
 from app.main import app
 from app.services.registration import get_transaction_fees, signed_transaction_raw_bytes
@@ -159,3 +162,193 @@ def test_registration_malformed_verification_output_is_controlled(tmp_path, monk
     assert response.status_code == 422
     assert "malformed" not in response.text.lower()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_registration_artifacts_can_be_downloaded(tmp_path, monkeypatch):
+    from app.routers import register as register_router
+
+    artifact_id = "a" * 32
+    monkeypatch.setattr(register_router, "REGISTERED_DIR", tmp_path)
+    media_path = tmp_path / f"{artifact_id}_signed.jpg"
+    media_path.write_bytes(b"signed jpeg content")
+    (tmp_path / f"{artifact_id}_report.json").write_text(json.dumps({
+        "report_id": "AEGIS-20261203-1234abcd",
+        "generated_at": "2026-12-03 12:00:00",
+        "app_version": "2.0.0",
+        "file": {
+            "display_name": "sample.jpg",
+            "media_type": "image",
+            "size": len(media_path.read_bytes()),
+            "sha256": "a" * 64,
+        },
+        "result": {
+            "verdict": "LIKELY_REAL",
+            "reason": "Detector result before signing.",
+            "c2pa_status": "ABSENT",
+            "registry_status": "NOT_FOUND",
+            "visual": {"status": "ran", "score": 0.1},
+            "audio": {"status": "not_applicable"},
+        },
+        "evidence": {
+            "manifest_hash": "b" * 64,
+            "falcon_key_hash": "c" * 64,
+            "tx_hash": "0x" + "d" * 64,
+        },
+        "registration": {
+            "status": "REGISTERED",
+            "network": "Polygon Amoy",
+            "block_number": 123,
+            "tx_hash": "0x" + "d" * 64,
+            "manifest_hash": "b" * 64,
+            "falcon_key_hash": "c" * 64,
+            "phash": "abcdef0123456789",
+        },
+        "methodology": {},
+    }))
+
+    client = TestClient(app, raise_server_exceptions=False)
+    media_response = client.get(f"/api/v1/registration/{artifact_id}/media")
+    report_response = client.get(f"/api/v1/registration/{artifact_id}/report")
+
+    assert media_response.status_code == 200
+    assert media_response.content == b"signed jpeg content"
+    assert media_response.headers["content-type"] == "image/jpeg"
+    assert "aegis-signed-" in media_response.headers["content-disposition"]
+    assert media_response.headers["cache-control"] == "no-store"
+    assert report_response.status_code == 200
+    assert report_response.content.startswith(b"%PDF")
+    assert report_response.headers["content-type"] == "application/pdf"
+    assert report_response.headers["cache-control"] == "no-store"
+    report_text = " ".join(
+        page.extract_text() or "" for page in PdfReader(BytesIO(report_response.content)).pages
+    )
+    assert "Testnet registration" in report_text
+    assert "Polygon Amoy" in report_text
+    assert "0x" + "d" * 64 in report_text
+
+    invalid_id = client.get("/api/v1/registration/../media")
+    assert invalid_id.status_code in {404, 405}
+    unknown_id = client.get(f"/api/v1/registration/{'b' * 32}/media")
+    assert unknown_id.status_code == 404
+
+
+def test_successful_registration_returns_downloadable_media_and_report(tmp_path, monkeypatch):
+    from app.routers import register as register_router
+    from app.services import uploads
+
+    class TxHash:
+        def hex(self):
+            return "0x" + "e" * 64
+
+    class RegisterCall:
+        def build_transaction(self, transaction):
+            return dict(transaction)
+
+    class Wallet:
+        address = "0x" + "1" * 40
+
+        def sign_transaction(self, *_args, **_kwargs):
+            return SimpleNamespace(rawTransaction=b"signed-tx")
+
+    class FakeEth:
+        gas_price = 10
+        account = SimpleNamespace(
+            from_key=lambda _key: Wallet(),
+            sign_transaction=lambda *_args, **_kwargs: SimpleNamespace(rawTransaction=b"signed-tx"),
+        )
+        functions = None
+
+        def __init__(self):
+            self.functions = SimpleNamespace(registerContent=lambda *_args: RegisterCall())
+
+        def is_connected(self):
+            return True
+
+        def contract(self, **_kwargs):
+            return SimpleNamespace(functions=self.functions)
+
+        def get_transaction_count(self, _address):
+            return 1
+
+        def fee_history(self, *_args):
+            return {"baseFeePerGas": [100, 200]}
+
+        def estimate_gas(self, _tx):
+            return 21_000
+
+        def send_raw_transaction(self, raw):
+            assert raw == b"signed-tx"
+            return TxHash()
+
+        def wait_for_transaction_receipt(self, *_args, **_kwargs):
+            return {"status": 1, "blockNumber": 123}
+
+    class FakeWeb3:
+        HTTPProvider = staticmethod(lambda _url: object())
+        to_checksum_address = staticmethod(lambda address: address)
+
+        def __init__(self, _provider):
+            self.eth = FakeEth()
+
+        def is_connected(self):
+            return self.eth.is_connected()
+
+        def to_wei(self, amount, unit):
+            assert unit == "gwei"
+            return amount * 1_000_000_000
+
+    monkeypatch.setattr(register_router, "REGISTERED_DIR", tmp_path / "registered")
+    monkeypatch.setattr(register_router, "UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(uploads, "UPLOAD_DIR", tmp_path / "uploads")
+    register_router.REGISTERED_DIR.mkdir()
+    register_router.UPLOAD_DIR.mkdir()
+    monkeypatch.setattr(register_router, "PRIVATE_KEY", "1" * 64)
+    monkeypatch.setattr(register_router, "CONTRACT_ADDRESS", "0x" + "2" * 40)
+    monkeypatch.setattr(register_router, "Web3", FakeWeb3)
+    monkeypatch.setattr(register_router, "lookup_on_chain_by_manifest", lambda _hash: None)
+    monkeypatch.setattr(register_router, "lookup_on_chain_by_phash", lambda _hash: None)
+    monkeypatch.setattr(register_router, "compute_phash", lambda _path: "abcdef0123456789")
+    monkeypatch.setattr(register_router, "_read_methodology_json", lambda _modality: {})
+    monkeypatch.setattr(
+        register_router,
+        "run_verification",
+        lambda *_args: DecisionResult(
+            verdict=Verdict.LIKELY_REAL,
+            confidence_score=0.1,
+            reason="Detector result before signing.",
+            c2pa_status=C2PAStatus.ABSENT,
+            on_chain_match=False,
+            registry_status="NOT_FOUND",
+            signer_trust=SignerTrust.ABSENT.value,
+            visual={"status": "ran", "score": 0.1, "verdict": "LIKELY_REAL"},
+        ),
+    )
+
+    def fake_sign(source_path, output_path):
+        Path(output_path).write_bytes(b"signed jpeg content")
+        return {
+            "success": True,
+            "falcon_key_hash": "c" * 64,
+            "manifest_hash": "b" * 64,
+        }
+
+    monkeypatch.setattr(register_router, "sign_and_embed_c2pa", fake_sign)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post(
+        "/api/v1/register",
+        files={"file": ("sample.jpg", b"source jpeg content", "image/jpeg")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    artifact_id = body["artifact_id"]
+    assert body["media_download_url"] == f"/api/v1/registration/{artifact_id}/media"
+    assert body["report_download_url"] == f"/api/v1/registration/{artifact_id}/report"
+    media_response = client.get(body["media_download_url"])
+    report_response = client.get(body["report_download_url"])
+    assert media_response.status_code == 200
+    assert media_response.content == b"signed jpeg content"
+    assert report_response.status_code == 200
+    assert report_response.content.startswith(b"%PDF")
+    assert list((tmp_path / "uploads").iterdir()) == []

@@ -120,12 +120,23 @@ export function normalizeExplainResponse(data) {
 }
 
 export function normalizeRegisterResponse(data) {
+  const artifactId = typeof data.artifact_id === 'string' && /^[a-f0-9]{32}$/.test(data.artifact_id)
+    ? data.artifact_id
+    : null
+  const isDownloadPath = (value, kind) => (
+    artifactId && value === `/api/v1/registration/${artifactId}/${kind}`
+      ? `${API_BASE_URL}${value}`
+      : null
+  )
   return {
     blockNumber: data.block_number ?? null,
     falconKeyHash: data.falcon_key_hash ?? '',
     manifestHash: data.manifest_hash ?? '',
     explorerUrl: data.explorer_url ?? '',
     message: data.message ?? '',
+    artifactId,
+    mediaDownloadUrl: isDownloadPath(data.media_download_url, 'media'),
+    reportDownloadUrl: isDownloadPath(data.report_download_url, 'report'),
   }
 }
 

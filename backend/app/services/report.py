@@ -384,6 +384,22 @@ def build_report_pdf(report: dict, explanation: dict | None) -> bytes:
     if result.get("provenance_note"):
         story.append(_p(result["provenance_note"], "AegisSmall"))
 
+    registration = report.get("registration")
+    if isinstance(registration, dict):
+        story.extend([
+            _p("Testnet registration", "AegisSection"),
+            _table([
+                ["Registration field", "Server result"],
+                ["Status", registration.get("status", "unavailable")],
+                ["Network", registration.get("network", "unavailable")],
+                ["Block number", registration.get("block_number", "unavailable")],
+                ["Transaction hash", registration.get("tx_hash", "unavailable")],
+                ["Manifest hash", registration.get("manifest_hash", "unavailable")],
+                ["Falcon key hash", registration.get("falcon_key_hash", "unavailable")],
+                ["Perceptual hash", registration.get("phash", "unavailable")],
+            ], [55 * mm, 115 * mm]),
+        ])
+
     visual = result.get("visual") or {}
     audio = result.get("audio") or {}
     if visual.get("status") == "ran" or audio.get("status") not in {"", "not_applicable", None}:

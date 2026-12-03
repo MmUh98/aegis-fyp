@@ -16,3 +16,6 @@ class RegistrationResponse(BaseModel):
     signer_trust: Optional[str] = None
     declared_ai_generated: Optional[bool] = None
     detector_verdict: Optional[str] = None
+    artifact_id: Optional[str] = None
+    media_download_url: Optional[str] = None
+    report_download_url: Optional[str] = None

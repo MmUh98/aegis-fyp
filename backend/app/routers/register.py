@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import hashlib
+import json
 import os
+import re
+import secrets
 import uuid
 import logging
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from web3 import Web3
 
 from app.schemas.registration import RegistrationResponse
+from app.services.report import build_report_pdf
 from app.services.fingerprint import compute_phash
 from app.services.registration import (
     get_transaction_fees,
@@ -19,6 +26,7 @@ from app.services.registration import (
 from app.services.verification import run_verification
 from app.services.chain_client import lookup_on_chain_by_manifest, lookup_on_chain_by_phash
 from app.services.trust_policy import SignerTrust
+from spike_c import audio_evaluator, evaluator
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -53,6 +61,58 @@ V2_ABI = [
 ]
 
 
+def _read_methodology_json(modality: str) -> dict:
+    path = evaluator.META_PATH if modality == "vision" else audio_evaluator.META_PATH
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        logger.exception("Could not read %s methodology metadata for registration report", modality)
+        return {}
+
+
+def _artifact_paths(artifact_id: str) -> tuple[Path, Path]:
+    if not re.fullmatch(r"[0-9a-f]{32}", artifact_id):
+        raise HTTPException(status_code=404, detail="Registration artifact not found.")
+    return (
+        REGISTERED_DIR / f"{artifact_id}_signed.jpg",
+        REGISTERED_DIR / f"{artifact_id}_report.json",
+    )
+
+
+@router.get("/registration/{artifact_id}/media")
+def download_registered_media(artifact_id: str) -> FileResponse:
+    media_path, _ = _artifact_paths(artifact_id)
+    if not media_path.is_file():
+        raise HTTPException(status_code=404, detail="Registration artifact not found.")
+    return FileResponse(
+        media_path,
+        media_type="image/jpeg",
+        filename=f"aegis-signed-{artifact_id[:12]}.jpg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/registration/{artifact_id}/report")
+def download_registration_report(artifact_id: str) -> Response:
+    _, report_path = _artifact_paths(artifact_id)
+    if not report_path.is_file():
+        raise HTTPException(status_code=404, detail="Registration report not found.")
+    try:
+        report_data = json.loads(report_path.read_text(encoding="utf-8"))
+        pdf = build_report_pdf(report_data, explanation=None)
+    except Exception as error:
+        logger.exception("Could not build registration report for artifact %s", artifact_id)
+        raise HTTPException(status_code=500, detail="Registration report could not be generated.") from error
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="aegis-registration-{artifact_id[:12]}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.post("/register", response_model=RegistrationResponse)
 def register_media(
     file: UploadFile = File(...),
@@ -69,9 +129,9 @@ def register_media(
     if extension not in ALLOWED_EXTENSIONS or file.content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(status_code=415, detail="Registration currently supports JPEG uploads only")
 
-    safe_id = uuid.uuid4().hex
-    temp_input_path = UPLOAD_DIR / f"{safe_id}_raw{extension}"
-    output_signed_path = REGISTERED_DIR / f"{safe_id}_signed{extension}"
+    artifact_id = uuid.uuid4().hex
+    temp_input_path = UPLOAD_DIR / f"{artifact_id}_raw{extension}"
+    output_signed_path = REGISTERED_DIR / f"{artifact_id}_signed{extension}"
 
     try:
         size = 0
@@ -175,6 +235,59 @@ def register_media(
             raise HTTPException(status_code=502, detail="Registration transaction failed on-chain")
 
         tx_hex = tx_hash.hex()
+        signed_digest = hashlib.sha256(output_signed_path.read_bytes()).hexdigest()
+        generated = datetime.now(timezone.utc)
+        report_data = {
+            "report_id": f"AEGIS-{generated:%Y%m%d}-{secrets.token_hex(4)}",
+            "generated_at": generated.strftime("%Y-%m-%d %H:%M:%S"),
+            "app_version": "2.0.0",
+            "file": {
+                "display_name": filename,
+                "media_type": "image",
+                "size": output_signed_path.stat().st_size,
+                "duration_seconds": None,
+                "sha256": signed_digest,
+            },
+            "result": verification.model_dump(mode="json"),
+            "evidence": {
+                "manifest_hash": manifest_hash,
+                "falcon_key_hash": falcon_key_hash,
+                "phash": phash,
+                "tx_hash": tx_hex,
+                "contract_address": CONTRACT_ADDRESS,
+                "registry_record": {
+                    "creator_address": account.address,
+                    "falcon_key_hash": falcon_key_hash,
+                    "manifest_hash": manifest_hash,
+                    "phash_hex": phash,
+                },
+            },
+            "registration": {
+                "status": "REGISTERED",
+                "network": "Polygon Amoy",
+                "block_number": int(receipt["blockNumber"]),
+                "tx_hash": tx_hex,
+                "manifest_hash": manifest_hash,
+                "falcon_key_hash": falcon_key_hash,
+                "phash": phash,
+            },
+            "methodology": {
+                "vision": _read_methodology_json("vision"),
+                "audio": _read_methodology_json("audio"),
+            },
+        }
+        report_metadata_path = REGISTERED_DIR / f"{artifact_id}_report.json"
+        report_available = False
+        try:
+            with report_metadata_path.open("x", encoding="utf-8") as report_file:
+                json.dump(report_data, report_file, ensure_ascii=True)
+            report_available = True
+        except Exception:
+            logger.exception(
+                "Could not persist registration report metadata; artifact_id=%s correlation_id=%s",
+                artifact_id,
+                correlation_id,
+            )
         return RegistrationResponse(
             success=True,
             filename=filename,
@@ -188,6 +301,11 @@ def register_media(
             signer_trust=signer_trust,
             declared_ai_generated=declared_ai_generated,
             detector_verdict=verdict,
+            artifact_id=artifact_id,
+            media_download_url=f"/api/v1/registration/{artifact_id}/media",
+            report_download_url=(
+                f"/api/v1/registration/{artifact_id}/report" if report_available else None
+            ),
         )
     except HTTPException:
         output_signed_path.unlink(missing_ok=True)
