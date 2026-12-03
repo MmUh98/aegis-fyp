@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel
 
 
@@ -11,3 +13,6 @@ class RegistrationResponse(BaseModel):
     block_number: int
     explorer_url: str
     message: str
+    signer_trust: Optional[str] = None
+    declared_ai_generated: Optional[bool] = None
+    detector_verdict: Optional[str] = None

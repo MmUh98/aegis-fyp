@@ -46,6 +46,14 @@ export function normalizeVerifyResponse(data) {
   const visual = normalizeModality(data.visual, data.ai_score, data.threshold_used)
   const audio = normalizeModality(data.audio ?? { status: 'not_applicable' }, null, null, true)
   const detectorsPresent = Boolean(data.visual || data.audio) || visual.score !== null
+  const signerRaw = data.signer && typeof data.signer === 'object' ? data.signer : null
+  const signer = signerRaw ? {
+    issuer: typeof signerRaw.issuer === 'string' ? signerRaw.issuer.slice(0, 200) : '',
+    commonName: typeof signerRaw.common_name === 'string' ? signerRaw.common_name.slice(0, 200) : '',
+    alg: typeof signerRaw.alg === 'string' ? signerRaw.alg.slice(0, 50) : '',
+    certSerialNumber: typeof signerRaw.cert_serial_number === 'string' ? signerRaw.cert_serial_number.slice(0, 100) : '',
+    certSha256: typeof signerRaw.cert_sha256 === 'string' ? signerRaw.cert_sha256.slice(0, 64) : '',
+  } : null
 
   let layer3 = 'error'
   if (detectorsPresent) layer3 = 'ran'
@@ -66,6 +74,10 @@ export function normalizeVerifyResponse(data) {
     durationSeconds: typeof data.media_duration_seconds === 'number' ? data.media_duration_seconds : null,
     detectorReason: data.detector_reason ?? '',
     layer3,
+    signer,
+    signerTrust: typeof data.signer_trust === 'string' ? data.signer_trust : null,
+    declaredAiGenerated: typeof data.declared_ai_generated === 'boolean' ? data.declared_ai_generated : null,
+    provenanceNote: typeof data.provenance_note === 'string' ? data.provenance_note.slice(0, 1000) : '',
   }
 }
 

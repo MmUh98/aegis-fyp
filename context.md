@@ -107,6 +107,16 @@ For a video:
 
 The precedence is implemented explicitly in `backend/app/main.py` and is also covered by tests proving that C2PA or registry matches skip AI analysis.
 
+### Trust and routing policy
+
+A cryptographically valid C2PA signature is not automatically trusted. `SignerTrust` distinguishes `TRUSTED_INTERNAL`, `EXTERNAL_VALID`, `INVALID_OR_TAMPERED`, `ABSENT`, and `UNREADABLE`.
+
+Only `TRUSTED_INTERNAL` skips SigLIP-2. A trusted internal result requires: valid C2PA cryptography, an allowlisted signer fingerprint or issuer, a valid Aegis Falcon assertion, and matching manifest/Falcon values in the on-chain registry. External signatures remain external, are surfaced with signer identity and declaration metadata, and run SigLIP-2. Tampered, unreadable, and absent provenance also route through SigLIP-2. An absent C2PA manifest with a matching registered pHash is retained as `PROVENANCE_STRIPPED` and does not add a detector call, as the provenance match is sufficient under the existing precedence rule.
+
+Configure `AEGIS_TRUSTED_SIGNER_CERT_SHA256` or `AEGIS_TRUSTED_SIGNER_ISSUERS` (comma-separated) to authorize signers. Both default to empty, so nothing is trusted by default. c2pa-python 0.38.0 does not expose a leaf certificate fingerprint in its report, so the backend uses a stable SHA-256 composite of issuer, common name, algorithm, and serial number when no leaf fingerprint is available.
+
+Registration rejects trusted-internal duplicates, tampered/unreadable provenance, likely-fake detector outcomes, and external declared-AI uploads unless `allow_ai_generated=true` is explicitly supplied. Detector unavailable errors return 503 rather than silently allowing registration.
+
 ## 5. C2PA and Falcon provenance
 
 ### Falcon implementation
@@ -527,6 +537,9 @@ The repository documentation calls out a deviation from FE-1: the current audio 
 - Use FastAPI Pydantic models for API response shapes.
 - Keep deterministic verdict logic in `backend/app/services/decide.py`, without I/O.
 - Preserve C2PA and registry precedence; AI fallback should run only when neither has resolved the file.
+- Valid C2PA is never synonymous with trust: use `SignerTrust` and the environment allowlists before routing a result as internal.
+- Provenance reader exceptions must be represented as `UNREADABLE`, not silently as `ABSENT`.
+- Registration must enforce duplicate, tampered, declared-AI, fake-detector, and detector-unavailable policies.
 - Never turn detector failures into `LIKELY_REAL`.
 - Keep detector thresholds and label mappings in metadata or explicit metadata-backed code.
 - Keep temporary media cleanup in `finally` or bounded temporary directories.
@@ -543,6 +556,13 @@ The repository documentation calls out a deviation from FE-1: the current audio 
 | C2PA/Falcon verification | `backend/app/services/c2pa_service.py` |
 | Falcon/C2PA registration signing | `backend/app/services/registration.py` |
 | On-chain lookups | `backend/app/services/chain_client.py` |
+
+## 21. Remaining open issues
+
+- D-07 is partially addressed: c2pa-python reader failures are distinguishable from absent manifests and are visible in verification results; downstream RPC lookup failures still require careful operator monitoring.
+- `AegisRegistryV2.registerContent` overwrites existing records for both pHash and manifest hash mappings. The backend now performs duplicate pre-checks, but contract-level first-writer-wins protection is still recommended for production.
+- c2pa-python 0.38.0 does not provide a leaf-certificate fingerprint in the inspected report. The fallback is a stable SHA-256 composite of issuer, common name, algorithm, and serial number; a future leaf-certificate binding should use a real X.509 certificate SHA-256 fingerprint.
+- The SigLIP-2 checkpoint revision is not cryptographically pinned in the bundle metadata and should be pinned before the 19 Dec demo.
 | Perceptual hashes | `backend/app/services/fingerprint.py` |
 | Visual model and multimodal fusion | `backend/spike_c/evaluator.py` |
 | Audio model | `backend/spike_c/audio_evaluator.py` |

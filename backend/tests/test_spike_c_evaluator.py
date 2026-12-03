@@ -66,6 +66,7 @@ def test_c2pa_precedence_skips_ai(monkeypatch):
     from app import main
 
     called = False
+    monkeypatch.setenv("AEGIS_TRUSTED_SIGNER_ISSUERS", "Test Issuer")
 
     def fail_ai(_path):
         nonlocal called
@@ -75,8 +76,13 @@ def test_c2pa_precedence_skips_ai(monkeypatch):
     monkeypatch.setattr(main, "compute_phash", lambda _path: "a" * 16)
     monkeypatch.setattr(main, "verify_c2pa_file", lambda _path: {
         "status": C2PAStatus.VALID,
+        "crypto_valid": True,
         "manifest_hash": "manifest",
         "falcon_key_hash": "key",
+        "signer": {"issuer": "Test Issuer", "common_name": "Test Signer", "alg": "Es256", "cert_sha256": "test"},
+        "has_aegis_assertion": True,
+        "aegis_assertion_valid": True,
+        "declared_ai_generated": False,
     })
     monkeypatch.setattr(main, "lookup_on_chain_by_manifest", lambda _hash: OnChainRecord(
         creator_address="0x0", falcon_key_hash="key", manifest_hash="manifest", phash_hex="a" * 16, timestamp=1
@@ -128,6 +134,89 @@ def test_ai_confidence_score_matches_detector_score(monkeypatch):
 
     assert result.ai_score == 0.72
     assert result.confidence_score == result.ai_score
+
+
+def test_external_signed_ai_generated_runs_ai_and_is_not_verified(monkeypatch):
+    from app.services.verification import run_verification
+
+    calls = []
+
+    def evaluate(_path):
+        calls.append("ai")
+        return {
+            "verdict": "LIKELY_REAL",
+            "reason": "detector leaned real",
+            "ai_score": 0.2,
+            "visual": {"status": "ran", "score": 0.2, "verdict": "LIKELY_REAL"},
+            "audio": {"status": "not_applicable"},
+        }
+
+    result = run_verification(
+        "unused.jpg",
+        ".jpg",
+        compute_phash_fn=lambda _path: None,
+        verify_c2pa_fn=lambda _path: {
+            "status": C2PAStatus.VALID,
+            "crypto_valid": True,
+            "manifest_hash": "external-manifest",
+            "signer": {"issuer": "External Platform", "common_name": "External Signer"},
+            "has_aegis_assertion": False,
+            "aegis_assertion_valid": False,
+            "declared_ai_generated": True,
+        },
+        lookup_manifest_fn=lambda _hash: None,
+        lookup_phash_fn=lambda _hash: None,
+        evaluate_fn=evaluate,
+    )
+
+    assert calls == ["ai"]
+    assert result.signer_trust == "EXTERNAL_VALID"
+    assert result.declared_ai_generated is True
+    assert result.verdict.value == "LIKELY_REAL"
+    assert result.verdict.value != "VERIFIED_AUTHENTIC"
+
+
+@pytest.mark.parametrize(
+    ("c2pa_result", "expected_trust", "expected_verdict"),
+    [
+        (
+            {"status": C2PAStatus.TAMPERED, "crypto_valid": False, "signer": {}, "declared_ai_generated": False},
+            "INVALID_OR_TAMPERED",
+            "TAMPERED",
+        ),
+        (
+            {"status": C2PAStatus.ABSENT, "error": "ReaderError", "signer": {}, "declared_ai_generated": False},
+            "UNREADABLE",
+            "LIKELY_FAKE",
+        ),
+    ],
+)
+def test_tampered_and_unreadable_route_through_ai(c2pa_result, expected_trust, expected_verdict, monkeypatch):
+    from app.services.verification import run_verification
+
+    calls = []
+    def evaluate(_path):
+        calls.append("ai")
+        return {
+            "verdict": "LIKELY_FAKE",
+            "reason": "detector result",
+            "ai_score": 0.8,
+            "visual": {"status": "ran", "score": 0.8, "verdict": "LIKELY_FAKE"},
+            "audio": {"status": "not_applicable"},
+        }
+
+    result = run_verification(
+        "unused.jpg",
+        ".jpg",
+        compute_phash_fn=lambda _path: None,
+        verify_c2pa_fn=lambda _path: c2pa_result,
+        lookup_manifest_fn=lambda _hash: None,
+        lookup_phash_fn=lambda _hash: None,
+        evaluate_fn=evaluate,
+    )
+    assert calls == ["ai"]
+    assert result.signer_trust == expected_trust
+    assert result.verdict.value == expected_verdict
 
 
 def test_missing_weights_raises(tmp_path, monkeypatch):

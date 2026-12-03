@@ -368,6 +368,21 @@ def build_report_pdf(report: dict, explanation: dict | None) -> bytes:
         ], [42 * mm, 128 * mm]),
         _table(_registry_rows(report), [42 * mm, 128 * mm]),
     ])
+    signer = result.get("signer") or {}
+    if signer or result.get("signer_trust"):
+        signer_rows = [
+            ["Signer field", "Server-observed value"],
+            ["Signer trust", result.get("signer_trust") or "unavailable"],
+            ["Issuer", signer.get("issuer") or "unavailable"],
+            ["Common name", signer.get("common_name") or "unavailable"],
+            ["Algorithm", signer.get("alg") or "unavailable"],
+            ["Certificate serial", signer.get("cert_serial_number") or "unavailable"],
+            ["Certificate fingerprint", signer.get("cert_sha256") or "unavailable"],
+            ["Creator declares AI generated", result.get("declared_ai_generated") if result.get("declared_ai_generated") is not None else "not available"],
+        ]
+        story.append(_table(signer_rows, [55 * mm, 115 * mm]))
+    if result.get("provenance_note"):
+        story.append(_p(result["provenance_note"], "AegisSmall"))
 
     visual = result.get("visual") or {}
     audio = result.get("audio") or {}

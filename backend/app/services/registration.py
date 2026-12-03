@@ -6,6 +6,24 @@ from pathlib import Path
 from typing import Any
 
 
+def get_transaction_fees(w3: Any) -> tuple[int, int]:
+    """Return (max_fee_per_gas, priority_fee_per_gas) for an EIP-1559 transaction."""
+    priority_fee = w3.to_wei(30, "gwei")
+    try:
+        fee = w3.eth.fee_history(1, "latest", [50])
+        base_fees = fee.get("baseFeePerGas") if hasattr(fee, "get") else getattr(fee, "baseFeePerGas", None)
+        if not isinstance(base_fees, (list, tuple)) or not base_fees:
+            raise ValueError("fee_history did not return baseFeePerGas")
+        base_fee = base_fees[-1]
+        if base_fee is None:
+            raise ValueError("fee_history returned no usable base fee")
+        base_fee = int(base_fee)
+        max_fee = base_fee * 2 + priority_fee
+        return max_fee, priority_fee
+    except Exception:
+        return int(w3.eth.gas_price) * 2 + priority_fee, priority_fee
+
+
 def sign_and_embed_c2pa(source_path: str, output_path: str) -> dict[str, Any]:
     """Create the Spike A Falcon assertion and embed it in a signed JPEG."""
     from spike_a import spike_a_falcon_c2pa as spike_a

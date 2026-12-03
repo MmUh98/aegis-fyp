@@ -99,6 +99,22 @@ The API is available at `http://127.0.0.1:8000/`, with interactive documentation
 
 Set `AEGIS_REGISTRY_V2_ADDRESS` and `AMOY_RPC_URL` for read-only registry lookups. Set `PRIVATE_KEY` as well to enable `POST /api/v1/register`; the backend wallet signs and broadcasts registration transactions, so a frontend wallet connection is optional.
 
+Valid C2PA signatures are not automatically trusted. Configure an optional signer allowlist before demo use:
+
+- `AEGIS_TRUSTED_SIGNER_CERT_SHA256`: comma-separated SHA-256 certificate fingerprints. c2pa-python 0.38.0 does not expose a stable leaf-certificate fingerprint in the inspected report, so Aegis currently exposes a stable composite fingerprint of issuer, common name, algorithm and serial number.
+- `AEGIS_TRUSTED_SIGNER_ISSUERS`: comma-separated exact issuer names; matching is case-insensitive.
+
+Both variables default to an empty allowlist. A signer is `TRUSTED_INTERNAL` only with cryptographically valid C2PA, an allowed signer, a valid Aegis Falcon assertion and a matching on-chain manifest/Falcon record. External valid signers run SigLIP-2 and are never labeled authenticated.
+
+Registration policy:
+
+- Trusted-internal and already registered uploads return `409`.
+- Tampered or unreadable provenance returns `422`.
+- External declarations of AI-generated content require the optional `allow_ai_generated=true` form field; the default is `false`.
+- SigLIP-2 `LIKELY_FAKE` uploads return `422`.
+- Absent C2PA plus a real or uncertain detector result may proceed.
+- Detector or RPC failures return `503`; transaction build/revert/receipt failures return `502`; malformed signing output returns `422`.
+
 The API exposes:
 
 - `POST /api/v1/verify` for image and video verification

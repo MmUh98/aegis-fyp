@@ -49,6 +49,10 @@ class DecisionResult(BaseModel):
     diagnosis: Optional[str] = None
     audio_assessed: Optional[bool] = None
     media_duration_seconds: Optional[float] = None
+    signer: Optional[dict] = None
+    signer_trust: Optional[str] = None
+    declared_ai_generated: Optional[bool] = None
+    provenance_note: Optional[str] = None
 
 
 def decide(
