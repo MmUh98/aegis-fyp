@@ -11,7 +11,11 @@ from web3 import Web3
 
 from app.schemas.registration import RegistrationResponse
 from app.services.fingerprint import compute_phash
-from app.services.registration import get_transaction_fees, sign_and_embed_c2pa
+from app.services.registration import (
+    get_transaction_fees,
+    sign_and_embed_c2pa,
+    signed_transaction_raw_bytes,
+)
 from app.services.verification import run_verification
 from app.services.chain_client import lookup_on_chain_by_manifest, lookup_on_chain_by_phash
 from app.services.trust_policy import SignerTrust
@@ -165,7 +169,7 @@ def register_media(
         )
         tx["gas"] = (w3.eth.estimate_gas(tx) * 110) // 100
         signed_tx = w3.eth.account.sign_transaction(tx, private_key=PRIVATE_KEY)
-        tx_hash = w3.eth.send_raw_transaction(signed_tx.raw_transaction)
+        tx_hash = w3.eth.send_raw_transaction(signed_transaction_raw_bytes(signed_tx))
         receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=120)
         if receipt["status"] != 1:
             raise HTTPException(status_code=502, detail="Registration transaction failed on-chain")

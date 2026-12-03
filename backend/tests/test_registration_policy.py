@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.registration import get_transaction_fees
+from app.services.registration import get_transaction_fees, signed_transaction_raw_bytes
 from app.services.decide import DecisionResult, Verdict, C2PAStatus
 from app.services.trust_policy import SignerTrust
 
@@ -36,6 +36,23 @@ def test_fee_history_helper_and_fallback():
 
     fallback_max_fee, fallback_priority = get_transaction_fees(_MockW3(_FallbackFeeEth()))
     assert fallback_max_fee == 10 * 2 + fallback_priority
+
+
+def test_signed_transaction_bytes_support_web3_v6_and_v7_names():
+    assert signed_transaction_raw_bytes(SimpleNamespace(rawTransaction=b"v6")) == b"v6"
+    assert signed_transaction_raw_bytes(SimpleNamespace(raw_transaction=b"v7")) == b"v7"
+    assert signed_transaction_raw_bytes(
+        SimpleNamespace(raw_transaction=None, rawTransaction=b"fallback")
+    ) == b"fallback"
+
+
+def test_signed_transaction_bytes_reject_missing_or_invalid_value():
+    import pytest
+
+    with pytest.raises(TypeError):
+        signed_transaction_raw_bytes(SimpleNamespace())
+    with pytest.raises(TypeError):
+        signed_transaction_raw_bytes(SimpleNamespace(raw_transaction="not bytes"))
 
 
 def test_register_source_no_old_fee_method():

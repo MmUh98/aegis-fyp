@@ -24,6 +24,16 @@ def get_transaction_fees(w3: Any) -> tuple[int, int]:
         return int(w3.eth.gas_price) * 2 + priority_fee, priority_fee
 
 
+def signed_transaction_raw_bytes(signed_transaction: Any) -> bytes:
+    """Support Web3.py versions exposing either raw transaction attribute spelling."""
+    raw_transaction = getattr(signed_transaction, "raw_transaction", None)
+    if raw_transaction is None:
+        raw_transaction = getattr(signed_transaction, "rawTransaction", None)
+    if not isinstance(raw_transaction, (bytes, bytearray)):
+        raise TypeError("Signed transaction does not expose raw transaction bytes")
+    return bytes(raw_transaction)
+
+
 def sign_and_embed_c2pa(source_path: str, output_path: str) -> dict[str, Any]:
     """Create the Spike A Falcon assertion and embed it in a signed JPEG."""
     from spike_a import spike_a_falcon_c2pa as spike_a
