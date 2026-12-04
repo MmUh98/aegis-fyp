@@ -9,8 +9,8 @@ __pycache__/
 venv/
 
 # Environment Variables
-.env
-.env.local
+#.env
+#.env.local
 
 # ML Data & Checkpoints
 faceforensics_data/
